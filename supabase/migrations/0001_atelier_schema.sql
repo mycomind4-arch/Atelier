@@ -209,7 +209,7 @@ create policy "wishlist own rows" on public.wishlist_items for all using (user_i
 create policy "reviews public read" on public.reviews for select using (true);
 create policy "verified buyer creates review" on public.reviews for insert with check (
  buyer_id=auth.uid() and exists(select 1 from public.order_items oi join public.orders o on o.id=oi.order_id
- where oi.id=order_item_id and oi.product_id=product_id and oi.seller_id is not null
+ where oi.id=public.reviews.order_item_id and oi.product_id=public.reviews.product_id and oi.seller_id is not null
  and o.buyer_id=auth.uid() and oi.fulfillment_status='delivered' and oi.reviewed=false)
 );
 create policy "seller replies to own product reviews" on public.reviews for update using (
@@ -226,3 +226,77 @@ create index if not exists products_shop_status_idx on public.products(shop_id,s
 create index if not exists orders_buyer_placed_idx on public.orders(buyer_id,placed_at desc);
 create index if not exists order_items_seller_idx on public.order_items(seller_id);
 create index if not exists reviews_product_created_idx on public.reviews(product_id,created_at desc);
+
+-- Atomic simulated checkout. Prices, shipping and stock are calculated server-side.
+create sequence if not exists public.atelier_order_number_seq start 1042;
+create or replace function public.create_market_order(
+ p_shipping_address jsonb,
+ p_items jsonb,
+ p_note text default null,
+ p_card_last4 text default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+ v_order_id uuid := gen_random_uuid();
+ v_order_number text;
+ v_subtotal integer := 0;
+ v_shipping integer := 0;
+ v_total integer := 0;
+ v_threshold integer;
+ v_flat_shipping integer;
+ v_item jsonb;
+ v_product public.products%rowtype;
+ v_qty integer;
+begin
+ if auth.uid() is null or not public.is_active_user() then
+   raise exception 'An active signed-in account is required';
+ end if;
+ if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then
+   raise exception 'Your cart is empty';
+ end if;
+ if p_shipping_address is null or jsonb_typeof(p_shipping_address) <> 'object' then
+   raise exception 'A valid shipping address is required';
+ end if;
+
+ for v_item in select value from jsonb_array_elements(p_items)
+ loop
+   v_qty := (v_item->>'quantity')::integer;
+   if v_qty < 1 then raise exception 'Invalid quantity'; end if;
+   select * into v_product from public.products
+     where id=(v_item->>'product_id')::uuid and status='active' for update;
+   if not found then raise exception 'A listing is no longer available'; end if;
+   if v_product.stock < v_qty then raise exception 'Insufficient stock for %',v_product.title; end if;
+   v_subtotal := v_subtotal + (v_product.price_cents*v_qty);
+ end loop;
+
+ select free_shipping_threshold_cents,flat_shipping_cents
+ into v_threshold,v_flat_shipping from public.platform_settings where id=true;
+ v_shipping := case when v_subtotal >= coalesce(v_threshold,25000) then 0 else coalesce(v_flat_shipping,1200) end;
+ v_total := v_subtotal+v_shipping;
+ v_order_number := 'AM-'||lpad(nextval('public.atelier_order_number_seq')::text,4,'0');
+
+ insert into public.orders(id,order_number,buyer_id,status,subtotal_cents,shipping_cents,total_cents,
+   shipping_address,note,payment_status,card_last4)
+ values(v_order_id,v_order_number,auth.uid(),'paid',v_subtotal,v_shipping,v_total,
+   p_shipping_address,p_note,'simulated_paid',right(coalesce(p_card_last4,''),4));
+
+ for v_item in select value from jsonb_array_elements(p_items)
+ loop
+   v_qty := (v_item->>'quantity')::integer;
+   select * into v_product from public.products
+     where id=(v_item->>'product_id')::uuid and status='active' for update;
+   insert into public.order_items(order_id,product_id,seller_id,shop_id,title_snapshot,image_snapshot,
+     unit_price_cents,quantity,fulfillment_status)
+   values(v_order_id,v_product.id,v_product.seller_id,v_product.shop_id,v_product.title,
+     v_product.images[1],v_product.price_cents,v_qty,'processing');
+   update public.products set stock=stock-v_qty,updated_at=now() where id=v_product.id;
+ end loop;
+ delete from public.cart_items where user_id=auth.uid();
+ return jsonb_build_object('id',v_order_id,'order_number',v_order_number,
+   'subtotal_cents',v_subtotal,'shipping_cents',v_shipping,'total_cents',v_total);
+end $$;
+revoke all on function public.create_market_order(jsonb,jsonb,text,text) from public;
+grant execute on function public.create_market_order(jsonb,jsonb,text,text) to authenticated;

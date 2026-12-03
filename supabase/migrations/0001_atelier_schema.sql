@@ -195,8 +195,12 @@ create policy "owner manages categories" on public.categories for all using (pub
 create policy "active products public read" on public.products for select using (status='active' or seller_id=auth.uid() or public.is_owner());
 create policy "seller manages own products" on public.products for all using (seller_id=auth.uid() or public.is_owner()) with check ((seller_id=auth.uid() and exists(select 1 from public.shops s where s.id=shop_id and s.owner_id=auth.uid())) or public.is_owner());
 
+create or replace function public.is_seller_order(p_order_id uuid) returns boolean
+language sql stable security definer set search_path=public as $
+ select exists(select 1 from public.order_items where order_id=p_order_id and seller_id=auth.uid())
+$;
 create policy "buyer seller owner read orders" on public.orders for select using (
- buyer_id=auth.uid() or public.is_owner() or exists(select 1 from public.order_items oi where oi.order_id=id and oi.seller_id=auth.uid())
+ buyer_id=auth.uid() or public.is_owner() or public.is_seller_order(id)
 );
 create policy "buyer reads own order items" on public.order_items for select using (
  public.is_owner() or seller_id=auth.uid() or exists(select 1 from public.orders o where o.id=order_id and o.buyer_id=auth.uid())
@@ -300,3 +304,29 @@ begin
 end $$;
 revoke all on function public.create_market_order(jsonb,jsonb,text,text) from public;
 grant execute on function public.create_market_order(jsonb,jsonb,text,text) to authenticated;
+
+-- A shop owner is promoted to seller without allowing clients to write role fields.
+create or replace function public.promote_shop_owner() returns trigger
+language plpgsql security definer set search_path=public as $$
+begin
+ update public.profiles set role='seller' where id=new.owner_id and role='buyer';
+ return new;
+end $$;
+drop trigger if exists on_shop_created_promote_owner on public.shops;
+create trigger on_shop_created_promote_owner after insert on public.shops
+for each row when (new.owner_id is not null) execute procedure public.promote_shop_owner();
+
+-- Owner-only role and ban management; an owner cannot lock themselves out.
+create or replace function public.admin_set_profile_access(
+ p_profile_id uuid, p_role public.account_role, p_status public.account_status
+) returns void language plpgsql security definer set search_path=public as $$
+begin
+ if not public.is_owner() then raise exception 'Owner access required'; end if;
+ if p_profile_id=auth.uid() and (p_role<>'owner' or p_status<>'active') then
+   raise exception 'You cannot demote or ban your own account';
+ end if;
+ update public.profiles set role=p_role,status=p_status where id=p_profile_id;
+ if not found then raise exception 'Profile not found'; end if;
+end $$;
+revoke all on function public.admin_set_profile_access(uuid,public.account_role,public.account_status) from public;
+grant execute on function public.admin_set_profile_access(uuid,public.account_role,public.account_status) to authenticated;

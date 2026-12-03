@@ -4,7 +4,7 @@ create extension if not exists pgcrypto;
 
 create schema if not exists private;
 revoke all on schema private from public;
-grant usage on schema private to authenticated;
+grant usage on schema private to anon, authenticated;
 
 do $$ begin create type public.account_role as enum ('buyer','seller','owner'); exception when duplicate_object then null; end $$;
 do $$ begin create type public.account_status as enum ('active','banned'); exception when duplicate_object then null; end $$;
@@ -157,14 +157,14 @@ insert into public.platform_settings(id) values(true) on conflict(id) do nothing
 
 create or replace function private.is_owner() returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.profiles where id=auth.uid() and role='owner' and status='active')
-$;
-revoke all on function private.is_owner() from public;
-revoke all on function private.is_active_user() from public;
-grant execute on function private.is_owner() to authenticated;
-grant execute on function private.is_active_user() to authenticated;
+$$;
 create or replace function private.is_active_user() returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.profiles where id=auth.uid() and status='active')
 $$;
+revoke all on function private.is_owner() from public;
+revoke all on function private.is_active_user() from public;
+grant execute on function private.is_owner() to anon, authenticated;
+grant execute on function private.is_active_user() to authenticated;
 create or replace function private.handle_new_user() returns trigger language plpgsql security definer set search_path='' as $$
 declare assigned_role public.account_role := 'buyer';
 begin
@@ -207,7 +207,7 @@ create policy "seller manages own products" on public.products for all using (se
 create or replace function private.is_seller_order(p_order_id uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.order_items where order_id=p_order_id and seller_id=auth.uid())
-$;
+$$;
 revoke all on function private.is_seller_order(uuid) from public;
 grant execute on function private.is_seller_order(uuid) to authenticated;
 create policy "buyer seller owner read orders" on public.orders for select using (

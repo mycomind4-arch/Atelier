@@ -4,6 +4,8 @@ A premium, editorial multi-vendor marketplace for vintage camera, lens, broadcas
 
 ## Quick start
 
+Use Node.js 22 or newer.
+
 ```bash
 npm install
 npm run dev

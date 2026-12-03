@@ -2,6 +2,10 @@
 -- Apply with: supabase db push
 create extension if not exists pgcrypto;
 
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;
+
 do $$ begin create type public.account_role as enum ('buyer','seller','owner'); exception when duplicate_object then null; end $$;
 do $$ begin create type public.account_status as enum ('active','banned'); exception when duplicate_object then null; end $$;
 do $$ begin create type public.product_condition as enum ('mint','excellent','good','fair'); exception when duplicate_object then null; end $$;
@@ -151,13 +155,17 @@ create table if not exists public.platform_settings (
 );
 insert into public.platform_settings(id) values(true) on conflict(id) do nothing;
 
-create or replace function public.is_owner() returns boolean language sql stable security definer set search_path=public as $$
+create or replace function private.is_owner() returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.profiles where id=auth.uid() and role='owner' and status='active')
-$$;
-create or replace function public.is_active_user() returns boolean language sql stable security definer set search_path=public as $$
+$;
+revoke all on function private.is_owner() from public;
+revoke all on function private.is_active_user() from public;
+grant execute on function private.is_owner() to authenticated;
+grant execute on function private.is_active_user() to authenticated;
+create or replace function private.is_active_user() returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.profiles where id=auth.uid() and status='active')
 $$;
-create or replace function public.handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$
+create or replace function private.handle_new_user() returns trigger language plpgsql security definer set search_path='' as $$
 declare assigned_role public.account_role := 'buyer';
 begin
  perform pg_advisory_xact_lock(78192341);
@@ -167,7 +175,7 @@ begin
  return new;
 end $$;
 drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created after insert on auth.users for each row execute procedure public.handle_new_user();
+create trigger on_auth_user_created after insert on auth.users for each row execute procedure private.handle_new_user();
 
 alter table public.profiles enable row level security;
 alter table public.shops enable row level security;
@@ -181,35 +189,37 @@ alter table public.reviews enable row level security;
 alter table public.platform_settings enable row level security;
 
 drop policy if exists "profiles public safe read" on public.profiles;
-create policy "profiles read own or owner" on public.profiles for select using (id=auth.uid() or public.is_owner());
-create policy "profiles update own" on public.profiles for update using (id=auth.uid() and public.is_active_user()) with check (id=auth.uid() and public.is_active_user());
+create policy "profiles read own or owner" on public.profiles for select using (id=auth.uid() or private.is_owner());
+create policy "profiles update own" on public.profiles for update using (id=auth.uid() and private.is_active_user()) with check (id=auth.uid() and private.is_active_user());
 revoke update on public.profiles from authenticated;
 grant update(display_name,avatar_url,bio,default_address) on public.profiles to authenticated;
 
 create policy "shops public read" on public.shops for select using (true);
-create policy "shops owner insert" on public.shops for insert with check (owner_id=auth.uid() and public.is_active_user());
-create policy "shops owner update" on public.shops for update using (owner_id=auth.uid() or public.is_owner()) with check (owner_id=auth.uid() or public.is_owner());
+create policy "shops owner insert" on public.shops for insert with check (owner_id=auth.uid() and private.is_active_user());
+create policy "shops owner update" on public.shops for update using (owner_id=auth.uid() or private.is_owner()) with check (owner_id=auth.uid() or private.is_owner());
 
-create policy "active categories public read" on public.categories for select using (is_active or public.is_owner());
-create policy "owner manages categories" on public.categories for all using (public.is_owner()) with check (public.is_owner());
+create policy "active categories public read" on public.categories for select using (is_active or private.is_owner());
+create policy "owner manages categories" on public.categories for all using (private.is_owner()) with check (private.is_owner());
 
-create policy "active products public read" on public.products for select using (status='active' or seller_id=auth.uid() or public.is_owner());
-create policy "seller manages own products" on public.products for all using (seller_id=auth.uid() or public.is_owner()) with check ((seller_id=auth.uid() and exists(select 1 from public.shops s where s.id=shop_id and s.owner_id=auth.uid())) or public.is_owner());
+create policy "active products public read" on public.products for select using (status='active' or seller_id=auth.uid() or private.is_owner());
+create policy "seller manages own products" on public.products for all using (seller_id=auth.uid() or private.is_owner()) with check ((seller_id=auth.uid() and exists(select 1 from public.shops s where s.id=shop_id and s.owner_id=auth.uid())) or private.is_owner());
 
-create or replace function public.is_seller_order(p_order_id uuid) returns boolean
-language sql stable security definer set search_path=public as $
+create or replace function private.is_seller_order(p_order_id uuid) returns boolean
+language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.order_items where order_id=p_order_id and seller_id=auth.uid())
 $;
+revoke all on function private.is_seller_order(uuid) from public;
+grant execute on function private.is_seller_order(uuid) to authenticated;
 create policy "buyer seller owner read orders" on public.orders for select using (
- buyer_id=auth.uid() or public.is_owner() or public.is_seller_order(id)
+ buyer_id=auth.uid() or private.is_owner() or private.is_seller_order(id)
 );
 create policy "buyer reads own order items" on public.order_items for select using (
- public.is_owner() or seller_id=auth.uid() or exists(select 1 from public.orders o where o.id=order_id and o.buyer_id=auth.uid())
+ private.is_owner() or seller_id=auth.uid() or exists(select 1 from public.orders o where o.id=order_id and o.buyer_id=auth.uid())
 );
-create policy "seller updates own fulfillment" on public.order_items for update using (seller_id=auth.uid() or public.is_owner()) with check (seller_id=auth.uid() or public.is_owner());
+create policy "seller updates own fulfillment" on public.order_items for update using (seller_id=auth.uid() or private.is_owner()) with check (seller_id=auth.uid() or private.is_owner());
 
-create policy "cart own rows" on public.cart_items for all using (user_id=auth.uid() and public.is_active_user()) with check (user_id=auth.uid() and public.is_active_user());
-create policy "wishlist own rows" on public.wishlist_items for all using (user_id=auth.uid() and public.is_active_user()) with check (user_id=auth.uid() and public.is_active_user());
+create policy "cart own rows" on public.cart_items for all using (user_id=auth.uid() and private.is_active_user()) with check (user_id=auth.uid() and private.is_active_user());
+create policy "wishlist own rows" on public.wishlist_items for all using (user_id=auth.uid() and private.is_active_user()) with check (user_id=auth.uid() and private.is_active_user());
 
 create policy "reviews public read" on public.reviews for select using (true);
 create policy "verified buyer creates review" on public.reviews for insert with check (
@@ -224,7 +234,7 @@ create policy "seller replies to own product reviews" on public.reviews for upda
 );
 
 create policy "settings public read" on public.platform_settings for select using (true);
-create policy "owner updates settings" on public.platform_settings for update using (public.is_owner()) with check (public.is_owner());
+create policy "owner updates settings" on public.platform_settings for update using (private.is_owner()) with check (private.is_owner());
 
 -- Explicit Data API grants: newer Supabase projects do not automatically expose
 -- newly created public-schema tables. RLS remains the row-level authorization layer.
@@ -258,7 +268,7 @@ create or replace function public.create_market_order(
 ) returns jsonb
 language plpgsql
 security definer
-set search_path=public
+set search_path=''
 as $$
 declare
  v_order_id uuid := gen_random_uuid();
@@ -272,11 +282,14 @@ declare
  v_product public.products%rowtype;
  v_qty integer;
 begin
- if auth.uid() is null or not public.is_active_user() then
+ if auth.uid() is null or not private.is_active_user() then
    raise exception 'An active signed-in account is required';
  end if;
- if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items)=0 then
+ if p_items is null or jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items)=0 then
    raise exception 'Your cart is empty';
+ end if;
+ if exists(select 1 from jsonb_array_elements(p_items) item group by item->>'product_id' having count(*)>1) then
+   raise exception 'Duplicate products must be combined into one cart line';
  end if;
  if p_shipping_address is null or jsonb_typeof(p_shipping_address) <> 'object' then
    raise exception 'A valid shipping address is required';
@@ -323,22 +336,22 @@ revoke all on function public.create_market_order(jsonb,jsonb,text,text) from pu
 grant execute on function public.create_market_order(jsonb,jsonb,text,text) to authenticated;
 
 -- A shop owner is promoted to seller without allowing clients to write role fields.
-create or replace function public.promote_shop_owner() returns trigger
-language plpgsql security definer set search_path=public as $$
+create or replace function private.promote_shop_owner() returns trigger
+language plpgsql security definer set search_path='' as $$
 begin
  update public.profiles set role='seller' where id=new.owner_id and role='buyer';
  return new;
 end $$;
 drop trigger if exists on_shop_created_promote_owner on public.shops;
 create trigger on_shop_created_promote_owner after insert on public.shops
-for each row when (new.owner_id is not null) execute procedure public.promote_shop_owner();
+for each row when (new.owner_id is not null) execute procedure private.promote_shop_owner();
 
 -- Owner-only role and ban management; an owner cannot lock themselves out.
 create or replace function public.admin_set_profile_access(
  p_profile_id uuid, p_role public.account_role, p_status public.account_status
-) returns void language plpgsql security definer set search_path=public as $$
+) returns void language plpgsql security definer set search_path='' as $$
 begin
- if not public.is_owner() then raise exception 'Owner access required'; end if;
+ if not private.is_owner() then raise exception 'Owner access required'; end if;
  if p_profile_id=auth.uid() and (p_role<>'owner' or p_status<>'active') then
    raise exception 'You cannot demote or ban your own account';
  end if;

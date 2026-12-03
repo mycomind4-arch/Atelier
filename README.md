@@ -11,15 +11,28 @@ npm run dev
 
 Open http://localhost:5173.
 
-## Current build
+## Authentication modes
 
-This first implementation is a fully navigable, responsive marketplace prototype with persistent browser storage and seeded catalog data. It includes storefront discovery, search and filters, product details, cart, simulated checkout, buyer account, seller workspace and owner console.
+The app supports two modes:
 
-**Demo mode:** sign-in uses a local one-time-code demonstration (code shown in the UI); checkout is simulated and never charges a card. Data is stored in the current browser using localStorage. No real payments, email delivery, or server-side identity are connected.
+- **Local demo mode:** if Supabase environment variables are absent, sign-in uses the visible demo code `246810`. Demo identity, listings, cart and orders are browser-local only. Demo role assignment is not secure and must never be used as production authorization.
+- **Supabase mode:** configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (copy `.env.example` to `.env.local`). The sign-in screen sends and verifies real email OTPs using Supabase Auth. The first account's owner role is assigned by the database trigger, not by browser code.
 
-## Production integration
+For numeric OTP emails, configure the Supabase email template to render `{{ .Token }}` (the default confirmation URL template sends a magic link instead). Add your local and deployed app URLs to Supabase Auth's allowed redirect/site URL configuration. Never put a Supabase secret/service-role key in a `VITE_*` variable.
 
-The product specification calls for a relational database, row-level security and email OTP. The UI is intentionally usable without paid services; before public launch, connect a managed Postgres/auth provider, implement the supplied authorization rules server-side, and replace local demo persistence. Never treat client-side role checks or localStorage as production security.
+## Database setup
+
+The initial schema is in `supabase/migrations/0001_atelier_schema.sql`. It defines profiles, shops, categories, products, orders, cart/wishlist rows, reviews, platform settings, RLS policies and a server-side simulated-checkout function.
+
+**The migration has not been applied to a hosted Atelier database.** No Atelier Supabase project is currently connected. Before public use, create or select a dedicated project, apply and test the migration, review Supabase security advisors, and configure Auth email delivery. Do not attach an unrelated project.
+
+The SQL explicitly grants Data API table access because newer Supabase projects no longer automatically expose newly created public-schema tables. RLS remains required and must be reviewed alongside those grants.
+
+## Current scope and limitations
+
+The responsive storefront includes seeded listings, category/search/sort discovery, product details, cart, simulated checkout, buyer pages, seller workspace and owner console. Demo marketplace records still use localStorage; the current Supabase connection covers Auth/profile identity only. Seller fulfillment, reviews, category/user administration and persistent marketplace data still need database-backed UI workflows before production launch.
+
+Checkout is simulated only. It never charges a card. No Stripe, Lob, paid payment processor or paid AI service is included.
 
 ## Scripts
 
@@ -30,4 +43,4 @@ The product specification calls for a relational database, row-level security an
 
 ## Stack
 
-React 18, TypeScript, Vite, Tailwind CSS, React Router, Lucide, Recharts.
+React 18, TypeScript, Vite, React Router, Supabase JavaScript SDK, Lucide, Recharts.

@@ -180,7 +180,8 @@ alter table public.wishlist_items enable row level security;
 alter table public.reviews enable row level security;
 alter table public.platform_settings enable row level security;
 
-create policy "profiles public safe read" on public.profiles for select using (true);
+drop policy if exists "profiles public safe read" on public.profiles;
+create policy "profiles read own or owner" on public.profiles for select using (id=auth.uid() or public.is_owner());
 create policy "profiles update own" on public.profiles for update using (id=auth.uid() and public.is_active_user()) with check (id=auth.uid() and public.is_active_user());
 revoke update on public.profiles from authenticated;
 grant update(display_name,avatar_url,bio,default_address) on public.profiles to authenticated;
@@ -224,6 +225,22 @@ create policy "seller replies to own product reviews" on public.reviews for upda
 
 create policy "settings public read" on public.platform_settings for select using (true);
 create policy "owner updates settings" on public.platform_settings for update using (public.is_owner()) with check (public.is_owner());
+
+-- Explicit Data API grants: newer Supabase projects do not automatically expose
+-- newly created public-schema tables. RLS remains the row-level authorization layer.
+grant usage on schema public to anon, authenticated;
+grant select on public.shops, public.categories, public.products, public.reviews, public.platform_settings to anon, authenticated;
+grant select on public.profiles to authenticated;
+grant update(display_name,avatar_url,bio,default_address) on public.profiles to authenticated;
+grant insert,update,delete on public.shops to authenticated;
+grant insert,update,delete on public.products to authenticated;
+grant select on public.orders, public.order_items to authenticated;
+grant update(fulfillment_status) on public.order_items to authenticated;
+grant select,insert,update,delete on public.cart_items, public.wishlist_items to authenticated;
+grant insert on public.reviews to authenticated;
+grant update(seller_reply,seller_replied_at) on public.reviews to authenticated;
+grant insert,update,delete on public.categories to authenticated;
+grant update on public.platform_settings to authenticated;
 
 create index if not exists products_category_status_idx on public.products(category_id,status);
 create index if not exists products_shop_status_idx on public.products(shop_id,status);

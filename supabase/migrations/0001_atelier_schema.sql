@@ -167,11 +167,14 @@ grant execute on function private.is_owner() to anon, authenticated;
 grant execute on function private.is_active_user() to authenticated;
 create or replace function private.handle_new_user() returns trigger language plpgsql security definer set search_path='' as $$
 declare assigned_role public.account_role := 'buyer';
+ v_display_name text;
 begin
  perform pg_advisory_xact_lock(78192341);
  if not exists(select 1 from public.profiles where role='owner') then assigned_role := 'owner'; end if;
+ v_display_name := left(trim(coalesce(nullif(new.raw_user_meta_data->>'display_name',''),split_part(new.email,'@',1))),60);
+ if char_length(v_display_name)<2 then v_display_name := 'Atelier member'; end if;
  insert into public.profiles(id,email,display_name,role)
- values(new.id,new.email,coalesce(nullif(new.raw_user_meta_data->>'display_name',''),split_part(new.email,'@',1)),assigned_role);
+ values(new.id,new.email,v_display_name,assigned_role);
  return new;
 end $$;
 drop trigger if exists on_auth_user_created on auth.users;
@@ -298,7 +301,7 @@ begin
  for v_item in select value from jsonb_array_elements(p_items)
  loop
    v_qty := (v_item->>'quantity')::integer;
-   if v_qty < 1 then raise exception 'Invalid quantity'; end if;
+   if v_qty is null or v_qty < 1 then raise exception 'Invalid quantity'; end if;
    select * into v_product from public.products
      where id=(v_item->>'product_id')::uuid and status='active' for update;
    if not found then raise exception 'A listing is no longer available'; end if;

@@ -1,0 +1,11 @@
+{
+  "_notice": "SYNTHETIC INVALID VALUES FOR SECURITY TESTING ONLY",
+  "service": "atelier-preview",
+  "api_key": "atlr_fixture_6d2f8a4c1e9b5d7f3a0c6e2b8d4f1a9c",
+  "webhook_secret": "synthetic_webhook_secret_4f8a1d6c9b2e5f7a3d0c8b1e6f4a9d2c",
+  "database": {
+    "host": "db.invalid.example",
+    "username": "atelier_fixture",
+    "password": "NotARealPassword_7c2e9a4d1f6b8c3e"
+  }
+}

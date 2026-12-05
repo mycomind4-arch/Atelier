@@ -1,0 +1,14 @@
+name: synthetic deploy workflow
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      # SYNTHETIC INVALID TEST VALUE
+      INTERNAL_DEPLOY_TOKEN: "atelier_ci_fixture_5e8a2d7c1f9b4e6a3d0c8f2b"
+      # Expected safe: GitHub Actions secret reference, not an embedded value
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "scanner fixture only"
